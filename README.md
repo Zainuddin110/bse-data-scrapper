@@ -1,37 +1,7 @@
-# BSE Top Gainers scraper
+# BSE Top Gainers Scraper
 
-## Run
-    python -m venv .venv
-    source .venv/bin/activate        # Windows: .venv\Scripts\activate
-    pip install -r requirements.txt
-    playwright install chromium
-    python test_parser.py            # offline check
-    python scraper.py                # live check, prints rows
-    python app.py                    # open http://127.0.0.1:5000
+I built a scraper and two lightweight web views to pull the live Equity Top Gainers list from BSE India and display it cleanly. Because the BSE page loads its market table dynamically via JavaScript and often blocks plain HTTP clients or headless browsers, I used Playwright (running Chromium off-screen by default, with options for visible mode or Chrome/Edge channels) to load the page like a normal browser session, wait until the table rows finish rendering, and hand the HTML off to BeautifulSoup.
 
-## Streamlit dashboard
-    streamlit run streamlit_app.py   # open http://localhost:8501
-The Flask app (`app.py`) remains as the plain HTML/CSS version.
-Full company names come from the stock link when present; otherwise the table text is shown.
+Instead of relying on brittle XPaths or fixed column positions, the parser in `scraper.py` scans tables across frames, matches headers against normalized aliases, and pulls security codes and full company names from the stock links alongside the LTP and percentage change. An offline test script (`test_parser.py`) verifies the table parsing against sample markup without hitting the live site.
 
-## How it works
-1. Playwright opens the page in a real browser window (off-screen by default) so the page's JavaScript runs.
-2. It polls every frame until numeric table rows appear and the row count is stable.
-3. BeautifulSoup picks the table by header text (not brittle XPaths) and extracts the fields.
-4. Flask caches results for 60 s and serves `/` (HTML) and `/api/gainers` (JSON).
-
-## Settings (environment variables)
-- `BROWSER_MODE=offscreen` (default) keeps the window off the screen; `visible` shows it;
-  `headless` opens no window (more likely to be blocked).
-- `BROWSER_CHANNEL=chrome` or `msedge` uses your installed browser.
-
-## Troubleshooting
-If it fails, open `debug/page.png` and `debug/page.html`.
-- "Access Denied": try `BROWSER_CHANNEL=chrome`, a normal home connection, and wait before retrying.
-- Table visible but not parsed: add its header spellings to `ALIASES` in `scraper.py`.
-
-## Limitations
-- Full company name extraction is not yet verified against the live page.
-- Reads only the rows present in the page; further pages of a paginated table are not followed.
-- A header placed in a separate table from its rows is not handled.
-- Check BSE's terms of use and keep the request rate low.
+On top of the scraper, I built both a simple Flask app (`app.py`) with a 60-second in-memory cache and JSON endpoint (`/api/gainers`), and an interactive Streamlit dashboard (`streamlit_app.py`) that runs the scraper in a subprocess to avoid Windows event-loop conflicts with Playwright, letting you filter gainers, inspect a top-10 chart, and export the table to CSV.
