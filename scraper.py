@@ -2,6 +2,8 @@
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -102,17 +104,65 @@ def parse_gainers(html):
     return []
 
 
+def _launch_browser(p, mode, channel):
+    args = ["--window-position=-32000,-32000"] if mode == "offscreen" else []
+    if mode == "headless":
+        args = [
+            "--disable-blink-features=AutomationControlled",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+        ]
+    kwargs = {"headless": mode == "headless", "args": args}
+    if channel:
+        return p.chromium.launch(channel=channel, **kwargs)
+
+    if not Path(p.chromium.executable_path).exists():
+        # Send install logs to stderr/devnull so `--json` stdout stays clean.
+        try:
+            subprocess.run(
+                [sys.executable, "-m", "playwright", "install", "chromium"],
+                check=True, stdout=subprocess.DEVNULL, timeout=180,
+            )
+        except Exception:
+            pass
+
+    if Path(p.chromium.executable_path).exists():
+        if mode == "headless":
+            kwargs["channel"] = "chromium"
+        return p.chromium.launch(**kwargs)
+
+    system_browser = (
+        shutil.which("chromium")
+        or shutil.which("chromium-browser")
+        or shutil.which("google-chrome")
+    )
+    if system_browser:
+        return p.chromium.launch(executable_path=system_browser, **kwargs)
+
+    return p.chromium.launch(**kwargs)
+
+
 def scrape_gainers(timeout=45):
-    # offscreen (default) | visible | headless
-    mode = os.getenv("BROWSER_MODE", "offscreen").lower()
+    # offscreen (default on desktop) | visible | headless (default on headless Linux)
+    default_mode = ("headless" if sys.platform.startswith("linux")
+                    and not os.getenv("DISPLAY") else "offscreen")
+    mode = os.getenv("BROWSER_MODE", default_mode).lower()
     channel = os.getenv("BROWSER_CHANNEL") or None  # e.g. "chrome" or "msedge"
     with sync_playwright() as p:
-        args = ["--window-position=-32000,-32000"] if mode == "offscreen" else []
-        browser = p.chromium.launch(headless=mode == "headless", channel=channel,
-                                    args=args)
+        browser = _launch_browser(p, mode, channel)
         try:
-            page = browser.new_page(locale="en-IN", timezone_id="Asia/Kolkata",
-                                    viewport={"width": 1366, "height": 900})
+            page_kwargs = {
+                "locale": "en-IN",
+                "timezone_id": "Asia/Kolkata",
+                "viewport": {"width": 1366, "height": 900},
+            }
+            if mode == "headless":
+                page_kwargs["user_agent"] = (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/134.0.0.0 Safari/537.36"
+                )
+            page = browser.new_page(**page_kwargs)
             response = page.goto(URL, wait_until="domcontentloaded",
                                  timeout=timeout * 1000)
             # Explicit wait: poll until numeric rows exist and stop changing.
@@ -129,8 +179,14 @@ def scrape_gainers(timeout=45):
                         best = found
                 if best and len(best) == previous:
                     DEBUG_DIR.mkdir(exist_ok=True)
+                    html_parts = []
+                    for f in page.frames:
+                        try:
+                            html_parts.append(f.content())
+                        except Exception:
+                            continue
                     (DEBUG_DIR / "last_success.html").write_text(
-                        "\n".join(f.content() for f in page.frames), encoding="utf-8")
+                        "\n".join(html_parts), encoding="utf-8")
                     return best
                 previous = len(best)
             DEBUG_DIR.mkdir(exist_ok=True)

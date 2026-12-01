@@ -41,7 +41,7 @@ def run_scraper():
     # A separate process avoids Playwright / Streamlit event-loop clashes on Windows.
     proc = subprocess.run(
         [sys.executable, str(HERE / "scraper.py"), "--json"],
-        capture_output=True, text=True, encoding="utf-8", timeout=150,
+        capture_output=True, text=True, encoding="utf-8", timeout=240,
         env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     if proc.returncode != 0:
         lines = proc.stderr.strip().splitlines()
